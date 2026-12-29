@@ -4,6 +4,7 @@ import sys
 
 import httpx
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 import hf_stats_cli.main as cli
@@ -79,7 +80,8 @@ def test_help_lists_every_command(run):
     for name in {
             c.name or c.callback.__name__ for c in cli.app.registered_commands} - {"help", "show"}:
         assert f"hf-stats {name}" in listing, name
-    assert "--sort" in run("help", "find").stdout
+    # GitHub makes Typer colour its output, which puts codes inside the option names.
+    assert "--sort" in Text.from_ansi(run("help", "find").stdout).plain
     assert run("help", "nope").exit_code == 2
 
 
