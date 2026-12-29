@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hf-stats"
+version = "0.1.0"
+description = "Detailed stats for any Hugging Face model, dataset or Space, in your terminal. No token needed."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Sinhal Joshi" }]
+keywords = ["huggingface", "hub", "downloads", "statistics", "cli"]
+classifiers = [
+  "Environment :: Console",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "httpx>=0.27",
+  "platformdirs>=4",
+  "pydantic>=2.7",
+  "rich>=13.7",
+  "typer>=0.12",
+]
+
+[project.urls]
+Repository = "https://github.com/Zephyr4772/hf-stats"
+
+[project.optional-dependencies]
+# Reading history straight from Hugging Face. 30-60 MB, so not part of the default install.
+files = ["pyarrow>=16"]
+
+[project.scripts]
+hf-stats = "hf_stats_cli.main:run"
+
+[dependency-groups]
+dev = ["pyarrow>=16", "pytest>=8", "ruff>=0.8"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["core/hf_stats_core", "cli/hf_stats_cli"]
+
+[tool.hatch.build.targets.sdist]
+include = ["core", "cli", "tests", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not live'"
+markers = ["live: talks to the real Hugging Face Hub"]
+
+[tool.ruff]
+line-length = 100
+src = ["core", "cli", "tests"]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
