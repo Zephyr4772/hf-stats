@@ -172,10 +172,13 @@ def overview(console: Console, r: Overview) -> None:
                           "yes" if e.verified else "[dim]no[/]")
         console.print(table)
     if r.commits and r.commits.latest:
+        # Rich shrinks every column when space is short, so size the text ones to spare the date.
+        spare = max(20, console.width - 16)
+        by = min(24, spare // 3)
         table = Table(title="Latest commits", title_justify="left", box=None, show_header=False)
         table.add_column(style="dim", no_wrap=True)
-        table.add_column(no_wrap=True, overflow="ellipsis", max_width=70)
-        table.add_column(style="dim", no_wrap=True, overflow="ellipsis", max_width=24)
+        table.add_column(no_wrap=True, overflow="ellipsis", max_width=min(70, spare - by))
+        table.add_column(style="dim", no_wrap=True, overflow="ellipsis", max_width=by)
         for commit in r.commits.latest[:5]:
             table.add_row(f"{commit.date:%Y-%m-%d}", safe(commit.title),
                           safe(", ".join(commit.authors)))

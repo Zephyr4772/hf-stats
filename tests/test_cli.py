@@ -73,6 +73,16 @@ def test_repo_text_cannot_control_the_terminal(run):
     assert "[bold]hi" in out and "\x1b[31m" not in out
 
 
+@pytest.mark.parametrize("width", ["40", "60", "80", "100", "200"])
+def test_commit_dates_are_never_cut(run, hub, monkeypatch, width):
+    monkeypatch.setenv("COLUMNS", width)
+    hub.routes["/api/models/acme/tiny/commits/main"] = [
+        {"id": "c", "title": "long title " * 20, "date": "2025-02-01T00:00:00.000Z",
+         "authors": [{"user": "someone-with-a-long-name"}, {"user": "another-long-name"}]}]
+    out = run("acme/tiny").stdout
+    assert "2025-02-01  long" in out[out.index("Latest commits"):]
+
+
 def test_badge_to_file(run, tmp_path):
     target = tmp_path / "b.svg"
     assert run("badge", "acme/tiny", "-m", "likes", "-o", str(target)).exit_code == 0
