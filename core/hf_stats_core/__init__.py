@@ -1,6 +1,6 @@
 """hf-stats core: all fetching, caching and analysis of Hugging Face Hub data."""
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 from .errors import (  # noqa: E402
     Gated,

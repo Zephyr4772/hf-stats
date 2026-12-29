@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from rich import box
 from rich.columns import Columns
 from rich.console import Console, Group
 from rich.markup import escape
@@ -17,12 +18,18 @@ from hf_stats_core.formatting import compact, size
 from hf_stats_core.schemas import (
     Comparison,
     Count,
+    Found,
     History,
     Linked,
     Overview,
+    Pick,
     Profile,
+    Runnable,
+    RunnableModel,
     Tree,
     TreeNode,
+    Trend,
+    WatchReport,
 )
 
 DASH = "[dim]–[/]"
@@ -196,6 +203,8 @@ def overview(console: Console, r: Overview) -> None:
     if r.type != "space":
         notes.append("Downloads count requests, not people.")
     _notes(console, notes)
+    more = ["history", "tree", "compare", *(["pick"] if r.type == "model" else []), "watch"]
+    console.print(f"[dim]See also:[/] {', '.join(more)}. [dim]Examples:[/] hf-stats help")
 
 
 def _short(values: list[str], limit: int) -> str:
@@ -263,9 +272,41 @@ def history(console: Console, h: History, metric: str | None = None) -> None:
                  ("Gained in this period", _maybe(h.downloads_gained, lambda n: f"{n:+,}"))]
     rows += [("Likes", _maybe(last.likes, lambda n: f"{n:,}")),
              ("Likes gained", _maybe(h.likes_gained, lambda n: f"{n:+,}"))]
+    if h.trend:
+        rows.append(("Last 30 days", _trend(h.trend)))
+    if h.milestones:
+        rows.append(("Milestones", ", ".join(f"{compact(m.downloads)} by {m.day}"
+                                             for m in h.milestones[-3:])))
     console.print(_facts(rows))
     console.print()
     _notes(console, [f"Source: {h.source} ({h.source_url})", *h.notes])
+
+
+def _trend(t: Trend) -> str:
+    rate = f"{compact(t.recent_per_day)} downloads a day"
+    if t.change is None:
+        return f"{rate}, none in the 30 days before"
+    if abs(t.change) < 0.005:
+        return f"{rate}, the same as the 30 days before"
+    color, word = ("green", "up") if t.change > 0 else ("red", "down")
+    return f"{rate}, [{color}]{word} {abs(t.change):.0%}[/] on the 30 days before"
+
+
+def _spark(h: History, width: int = 24) -> str:
+    """Downloads per day, scaled to this repo's own peak. Gaps stay blank."""
+    first, days = h.points[0].day, (h.points[-1].day - h.points[0].day).days + 1
+    width = min(width, days)
+    cells: list[list[float]] = [[] for _ in range(width)]
+    for p in h.points:
+        if p.downloads_per_day is not None:
+            for back in range(p.span_days or 1):
+                index = ((p.day - first).days - back) * width // days
+                if index >= 0:
+                    cells[index].append(p.downloads_per_day)
+    means = [sum(c) / len(c) if c else None for c in cells]
+    high = max((m for m in means if m), default=0)
+    return "".join(" " if m is None else _BARS[max(1, round(m / high * 8)) if high else 1]
+                   for m in means)
 
 
 def _chart(by_day: dict, start: Any, days: int, width: int, from_zero: bool) -> Text:
@@ -341,6 +382,24 @@ def comparison(console: Console, c: Comparison) -> None:
                                for r in c.repos))
     console.print()
     console.print(table)
+    if any(c.histories):
+        lines = Table(title="Downloads over time", title_justify="left", box=None)
+        lines.add_column("Repo", overflow="fold")
+        lines.add_column("Per day", no_wrap=True)
+        lines.add_column("Gained", justify="right", no_wrap=True)
+        lines.add_column("30-day trend", justify="right", no_wrap=True)
+        for repo, h in zip(c.repos, c.histories, strict=True):
+            change = h.trend.change if h and h.trend else None
+            lines.add_row(safe(repo.id), f"[cyan]{_spark(h)}[/]" if h else DASH,
+                          _maybe(h and h.downloads_gained, compact),
+                          DASH if change is None else
+                          f"[{'green' if change >= 0 else 'red'}]{change:+.0%}[/]")
+        console.print()
+        console.print(lines)
+        console.print("[dim]Each line is scaled to its own peak, so compare shapes, "
+                      "not heights.[/]")
+        console.print()
+    _notes(console, c.notes)
     _notes(console, ["A dash means the figure is not available for that repo.",
                      *(f"{r.id}: {k.replace('_', ' ')}: {v}" for r in c.repos
                        for k, v in r.missing.items() if k in {"files", "commits", "discussions"})])
@@ -421,3 +480,300 @@ def profile(console: Console, p: Profile) -> None:
     if p.includes_private:
         notes.append("Includes private repos, because your token can see them.")
     _notes(console, notes)
+
+
+_GUIDE = (
+    ("Find something", (
+        ("fits", "What your computer can run: chat, image, video and more"),
+        ("fits image --20", "The top 20 image models for your computer"),
+        ("find whisper", "Search by name"),
+        ("find --task text-generation --max-params 7B", "Trending models up to a size"),
+        ("find remove background --type space", "Free apps, by what they do"))),
+    ("Decide", (
+        ("pick Qwen/Qwen2.5-7B-Instruct", "Which file to download, and how to run it"),
+        ("compare gpt2 Qwen/Qwen3-0.6B --days 90", "Side by side, and over time"))),
+    ("Look closer", (
+        ("Qwen/Qwen3-0.6B", "Everything about one repo"),
+        ("history Qwen/Qwen3-0.6B", "Downloads and likes over time"),
+        ("tree Qwen/Qwen3-0.6B", "What it came from and what was built on it"))),
+    ("Follow and share", (
+        ("watch Qwen/Qwen3-0.6B", "Follow a repo"),
+        ("watch", "What changed since you last looked"),
+        ("me Qwen", "Totals for a user or organization"),
+        ("badge gpt2 -o badge.svg", "A badge image for a README"))),
+)
+
+
+def guide(console: Console) -> None:
+    console.print()
+    for title, rows in _GUIDE:
+        console.print(f"[bold]{title}[/]")
+        for command, what in rows:
+            console.print(f"  [cyan]hf-stats {command}[/]\n      [dim]{what}[/]")
+        console.print()
+    console.print("[dim]Options for one command:[/] hf-stats help find")
+    console.print("[dim]Works with models, datasets, Spaces and pasted links. "
+                  "Add --json to any command for scripts.[/]")
+
+
+def found(console: Console, f: Found) -> None:
+    console.print()
+    if not f.repos:
+        console.print("Nothing found. Try fewer words or filters.")
+    else:
+        roomy = console.width >= 100
+        table = Table(box=None)
+        table.add_column(f"{f.type.capitalize()}s", overflow="fold")
+        if f.type == "model":
+            table.add_column("Params", justify="right", no_wrap=True)
+        if f.type != "space":
+            table.add_column("30 days", justify="right", no_wrap=True)
+        table.add_column("Likes", justify="right", no_wrap=True)
+        if roomy and f.type != "space":
+            table.add_column("Task", overflow="fold")
+            table.add_column("License", overflow="fold")
+        for r in f.repos:
+            cells = [safe(r.id) + (" [yellow]gated[/]" if r.gated else "")]
+            if f.type == "model":
+                cells.append(_maybe(r.parameters, compact))
+            if f.type != "space":
+                cells.append(_maybe(r.downloads_30d, compact))
+            cells.append(_maybe(r.likes, compact))
+            if roomy and f.type != "space":
+                cells += [_maybe(r.task), _maybe(r.license)]
+            table.add_row(*cells)
+        console.print(table)
+    console.print()
+    _notes(console, f.notes)
+
+
+_NO_GPU = ("No NVIDIA GPU was counted. If the computer has a GPU, add its memory, "
+           "such as --vram 8.")
+
+
+def _computer(ram: int | None, vram: int | None) -> str:
+    memory = [f"{amount / 2**30:.0f} GB {name}" for amount, name in
+              ((ram, "memory"), (vram, "GPU memory")) if amount]
+    return f"For a computer with {' and '.join(memory) or 'unknown memory'}"
+
+
+_KINDS = {"chat": ("Chat", "Talk, write, code, and read images"),
+          "image": ("Image", "Make or edit pictures"),
+          "video": ("Video", "Make video from text or a picture"),
+          "transcribe": ("Speech to text", "Turn recordings into text"),
+          "speak": ("Text to speech", "Read text aloud"),
+          "music": ("Music and sound", "Make music and sound effects")}
+
+
+def kinds(console: Console, ram: int | None, vram: int | None) -> None:
+    console.print()
+    console.print("[bold]What do you want to run?[/]")
+    console.print(f"[dim]{_computer(ram, vram)}[/]\n")
+    for name, (title, what) in _KINDS.items():
+        console.print(f"  [cyan]hf-stats fits {name}[/]\n      {title}: [dim]{what}[/]")
+    console.print()
+    if not vram:
+        _notes(console, [_NO_GPU])
+
+
+def runnable(console: Console, r: Runnable) -> None:
+    facts = [f"{amount / 2**30:.0f} GB {name}" for amount, name in
+             ((r.vram, "GPU"), (r.ram, "RAM")) if amount]
+    if not r.vram:
+        facts.append("no GPU found")
+    if r.context:
+        facts.append(f"{_tokens(r.context)} context")
+    console.print()
+    console.print(f"[bold]{_KINDS[r.kind][0]} models for this computer[/]")
+    console.print(f"[dim]{' · '.join(facts)}[/]\n")
+    if r.models:
+        console.print(_runnable_table(console, r))
+    fitting = r.counts["yes"] + r.counts["maybe"]
+    if not fitting:
+        console.print("None of the popular ones look like they'd run here.")
+    console.print()
+    listed = [m.runs for m in r.models]
+    left = fitting - listed.count("yes") - listed.count("maybe")
+    hints = [(r.kind == "chat" and fitting, "get the right file, and how to run it",
+              "hf-stats pick <model>"),
+             (left, f"up to {left} more that fit", f"--{min(left + len(r.models), 20)}"),
+             (r.more_with_offload, f"{r.more_with_offload} more by splitting across GPU and "
+                                   "RAM (slower)", "--offload"),
+             (r.counts["no"] + r.counts["unknown"] - listed.count("no") - listed.count("unknown"),
+              f"everything checked, with {r.counts['no']} too big and "
+              f"{r.counts['unknown']} unknown", "--all"),
+             (r.kind == "chat", "for longer chats and documents", "--context 32k"),
+             (not r.vram, "if there is a GPU we couldn't see", "--vram 8")]
+    grid = Table.grid(padding=(0, 2))
+    for show, text, option in hints:
+        if show:
+            grid.add_row(f"[cyan]{option}[/]", f"[dim]{text}[/]")
+    console.print(grid)
+    console.print()
+    _notes(console, [*r.notes, *_legend(r)])
+
+
+def _tokens(count: int) -> str:
+    return f"{count // 1024}K" if count % 1024 == 0 else f"{count:,}"
+
+
+def _legend(r: Runnable) -> list[str]:
+    """Explains only the marks that appear."""
+    notes = []
+    if any(m.tokens_per_second for m in r.models):
+        notes.append("Tok/s, tokens per second, is a rough guess. A token is about ¾ of a word.")
+    if r.kind == "chat" and any(m.tokens_per_second is None and m.where for m in r.models):
+        notes.append("– means the speed can't be guessed for that model or GPU.")
+    if any(_more(r, m) for m in r.models):
+        notes.append("+ needs more than shown, as its conversation memory couldn't be read.")
+    if any(m.at_most for m in r.models):
+        notes.append("≤ needs this or less.")
+    gated = [m.id for m in r.models if m.gated]
+    if gated:
+        notes.append(f"Needs sign-up on Hugging Face: {', '.join(gated)}.")
+    return notes
+
+
+def _more(r: Runnable, m: RunnableModel) -> bool:
+    return r.kind == "chat" and m.where is not None and m.context_memory is None
+
+
+def _runnable_table(console: Console, r: Runnable) -> Table:
+    chat, gpu = r.kind == "chat", bool(r.vram)
+    plain = console.no_color or console.color_system is None
+    # Everything but the names has a known width, so names get the rest.
+    bar = 16 if console.width >= 100 else 10 if chat and gpu else 13
+    columns = [("#", "right", 2 if len(r.models) < 100 else 3), ("Model", "left", 0),
+               ("Split" if gpu and r.offload else "Memory used" if gpu else "RAM used",
+                "left", bar)]
+    columns += [("GPU", "right", 8), ("RAM", "right", 8)] if gpu else [("Needs", "right", 8)]
+    columns += [("Tok/s", "right", 5)] if chat else []
+    room = console.width - sum(width for *_, width in columns) - 3 * len(columns) - 1
+    longest = max(len(m.id) for m in r.models)
+    table = Table(box=box.ROUNDED, border_style="bright_black", header_style="dim")
+    for name, justify, width in columns:
+        table.add_column(name, justify=justify, overflow="fold",
+                         width=width or max(12, min(room, longest)))
+    for rank, m in enumerate(r.models, 1):
+        name = safe(m.id) if len(m.id) <= room else safe(m.id).replace("/", "/\n", 1)
+        cells = [f"[dim]{rank}[/]", name, _memory_bar(r, m, bar, plain)]
+        need = "" if m.memory_estimate is None else (
+            f"{'≤' if m.at_most else ''}{_memory(m.memory_estimate)}")
+        if m.where == "split":
+            mark = "+" if _more(r, m) else ""
+            cells += [_memory(m.gpu_memory),
+                      f"{'≤' if m.at_most else ''}{_memory(m.ram_memory)}{mark}"]
+        elif m.where:
+            need += "+" if _more(r, m) else ""
+            cells += [need, DASH] if m.where == "gpu" else [DASH, need] if gpu else [need]
+        else:  # nowhere to put it, so say what it would take
+            cells += [DASH] * gpu + [f"[dim]{need}[/]" if need else DASH]
+        if chat:
+            cells.append(_speed(m.tokens_per_second))
+        table.add_row(*cells)
+    return table
+
+
+def _memory(amount: int) -> str:
+    """In the units computers are sold in, so an 8 GB GPU never seems to hold more than 8."""
+    gb = amount / 2**30
+    return f"{gb:.0f} GB" if gb >= 100 else f"{gb:.1f} GB"
+
+
+def _speed(guess: tuple[float, float] | None) -> str:
+    if guess is None:
+        return DASH
+    slow, fast = (max(1, round(v)) for v in guess)
+    return f"~{slow}" if slow == fast else f"{slow}-{fast}"
+
+
+def _memory_bar(r: Runnable, m: RunnableModel, width: int, plain: bool) -> str:
+    """How full the memory it runs in would be. With offloading, both kinds share one scale."""
+    if m.where is None or not m.memory_estimate:
+        return {"maybe": "[yellow]if smaller[/]" if m.why == "if compressed" else
+                "[yellow]very tight[/]", "no": "[red]too big[/]"}.get(m.runs, "[dim]unknown[/]")
+    both = (r.vram or 0) + (r.ram or 0)
+    total = both if r.offload and r.vram else r.vram if m.where == "gpu" else r.ram
+    used = max(1, min(width, round(m.memory_estimate / (total or both) * width)))
+    gpu = 0
+    if m.where == "split":
+        used = max(2, used)
+        gpu = max(1, min(used - 1, round((m.gpu_memory or 0) / both * width)))
+    elif m.where == "gpu":
+        gpu = used
+    color = "yellow" if m.where == "split" else "cyan"
+    rest = " " if plain else "▄"  # without colour, a drawn track would look like a full bar
+    return (f"[green]{'▄' * gpu}[/][{color}]{'▄' * (used - gpu)}[/]"
+            f"[bright_black dim]{rest * (width - used)}[/]")
+
+
+_FITS = {"gpu": "[green]on your GPU[/]", "split": "[yellow]split, slower[/]",
+         "ram": "[green]yes[/]", "no": "[red]too big[/]"}
+
+
+def picked(console: Console, p: Pick) -> None:
+    console.print()
+    console.print(f"[bold]{safe(p.id)}[/]")
+    console.print(f"[dim]{_computer(p.ram, p.vram)}[/]")
+    console.print()
+    best = next((i for i, v in enumerate(p.variants) if v.recommended), None)
+    # Long lists: keep the neighbours of the pick, which are the realistic alternatives.
+    start = 0 if best is None else max(0, min(best - 5, len(p.variants) - 12))
+    shown = p.variants[start:start + 12]
+    names = [v.name for v in p.variants]
+    table = Table(box=None)
+    table.add_column("")
+    table.add_column("Version", overflow="fold")
+    table.add_column("Download", justify="right", no_wrap=True)
+    table.add_column("Needs about", justify="right", no_wrap=True)
+    table.add_column("Fits", no_wrap=True)
+    for v in shown:
+        style = "bold" if v.recommended else None
+        label = v.name if v.name and names.count(v.name) == 1 else v.files[0]
+        table.add_row("[green]>[/]" if v.recommended else "", safe(label),
+                      size(v.size), _maybe(v.memory_estimate, _memory),
+                      _FITS.get(v.fits or "", DASH), style=style)
+    console.print(table)
+    if len(shown) < len(p.variants):
+        console.print(f"[dim]{len(p.variants) - len(shown)} more versions with --json.[/]")
+    if p.commands:
+        console.print()
+        for name, command in p.commands.items():
+            console.print(f"[dim]{name}[/]")
+            console.print(f"  [cyan]{safe(command)}[/]", soft_wrap=True)
+    console.print()
+    notes = list(p.notes)
+    if not p.vram:
+        notes.append(_NO_GPU)
+    _notes(console, notes)
+
+
+_CHANGES = {"downloads_30d": "30-day downloads", "downloads_all_time": "downloads",
+            "likes": "likes", "commits": "commits", "discussions": "discussions",
+            "derived_models": "models built on it"}
+
+
+def watched(console: Console, w: WatchReport) -> None:
+    console.print()
+    for r in w.repos:
+        since = f" [dim]since {r.since:%Y-%m-%d}[/]" if r.since else ""
+        console.print(f"[bold]{safe(r.id)}[/] [dim]{r.type}[/]{since}")
+        if r.error:
+            console.print(f"  [red]{safe(r.error)}[/]")
+        elif r.since is None and r.now:
+            now = [f"{compact(v)} {label}" for key, label in _CHANGES.items()
+                   if (v := getattr(r.now, key)) is not None and key in (
+                       "downloads_30d", "likes", "commits")]
+            console.print(f"  Added. [dim]Now: {', '.join(now)}[/]")
+        elif not r.changes and not r.new_commits:
+            console.print("  [dim]No changes[/]")
+        for c in r.changes:
+            delta = c.after - c.before
+            text = f"{delta:+,}" if abs(delta) < 10000 else ("+" if delta > 0 else "-") + compact(
+                abs(delta))
+            console.print(f"  [{'green' if delta > 0 else 'red'}]{text}[/] "
+                          f"{_CHANGES.get(c.what, c.what)} [dim](now {compact(c.after)})[/]")
+        for commit in r.new_commits[:3]:
+            console.print(f"  [dim]{commit.date:%Y-%m-%d}[/] {safe(commit.title)}")
+        console.print()
+    _notes(console, w.notes)

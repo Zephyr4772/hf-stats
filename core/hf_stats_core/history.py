@@ -11,7 +11,7 @@ import httpx
 
 from .client import HISTORY_REPO, HUB, HubClient
 from .errors import HFStatsError, MissingExtra, NoHistory, NotFound, Unavailable
-from .schemas import History, HistoryPoint
+from .schemas import History, HistoryPoint, Milestone, Trend
 
 API = "https://modelpulse.ifsp.dev/api"
 DATASET_URL = f"{HUB}/datasets/{HISTORY_REPO}"
@@ -52,7 +52,7 @@ def fetch_history(client: HubClient, repo_type: str, repo_id: str, days: int | N
         source, url = "Model Pulse dataset on Hugging Face", DATASET_URL
     if not rows:
         raise _untracked(repo_id)
-    points = build_points(rows)
+    everything = points = build_points(rows)
     if days is not None:
         cutoff = points[-1].day - timedelta(days=days)
         points = [p for p in points if p.day >= cutoff]
@@ -68,7 +68,8 @@ def fetch_history(client: HubClient, repo_type: str, repo_id: str, days: int | N
                      "as a daily average and marked as estimates.")
     return History(id=repo_id, type=repo_type, source=source, source_url=url, points=points,
                    downloads_gained=_gained([p.downloads_all_time for p in points]),
-                   likes_gained=_gained([p.likes for p in points]), notes=notes)
+                   likes_gained=_gained([p.likes for p in points]),
+                   trend=trend(everything), milestones=milestones(everything), notes=notes)
 
 
 def _untracked(repo_id: str) -> NoHistory:
@@ -94,6 +95,40 @@ def build_points(rows: list[Row]) -> list[HistoryPoint]:
                 point.estimated = point.span_days > 1
         points.append(point)
     return points
+
+
+def trend(points: list[HistoryPoint]) -> Trend | None:
+    """Rates over the days actually covered, so a missing snapshot can't skew them."""
+    known = [p for p in points if p.downloads_all_time is not None]
+    if not known:
+        return None
+
+    def near(day: date) -> HistoryPoint | None:
+        close = [p for p in known if abs((p.day - day).days) <= 3]
+        return min(close, key=lambda p: abs((p.day - day).days), default=None)
+
+    end = known[-1]
+    middle, start = near(end.day - timedelta(days=30)), near(end.day - timedelta(days=60))
+    if middle is None or start is None:
+        return None
+    recent = (end.downloads_all_time - middle.downloads_all_time) / (end.day - middle.day).days
+    before = (middle.downloads_all_time - start.downloads_all_time) / (middle.day - start.day).days
+    if recent < 0 or before < 0:
+        return None  # the Hub corrected its counter somewhere in here
+    return Trend(recent_per_day=round(recent, 1), previous_per_day=round(before, 1),
+                 change=round(recent / before - 1, 4) if before else None)
+
+
+def milestones(points: list[HistoryPoint]) -> list[Milestone]:
+    """Powers of ten we saw a repo pass. Ones passed before the data starts are unknown."""
+    known = [p for p in points if p.downloads_all_time is not None]
+    found, reached = [], known[0].downloads_all_time if known else 0
+    for p in known[1:]:
+        for power in range(3, 13):
+            if reached < 10**power <= p.downloads_all_time:
+                found.append(Milestone(downloads=10**power, day=p.day))
+        reached = max(reached, p.downloads_all_time)
+    return found
 
 
 def _gained(values: list[int | None]) -> int | None:

@@ -154,6 +154,19 @@ class HistoryPoint(BaseModel):
     estimated: bool = False  # True: an average over a gap, not a measured day
 
 
+class Trend(BaseModel):
+    """Average downloads per day in the last 30 days against the 30 before."""
+
+    recent_per_day: float
+    previous_per_day: float
+    change: float | None = None  # 0.12 means up 12%; None if there was nothing before
+
+
+class Milestone(BaseModel):
+    downloads: int
+    day: date  # the first snapshot at or above it
+
+
 class History(BaseModel):
     id: str
     type: str
@@ -162,6 +175,8 @@ class History(BaseModel):
     points: list[HistoryPoint]
     downloads_gained: int | None = None
     likes_gained: int | None = None
+    trend: Trend | None = None
+    milestones: list[Milestone] = []
     notes: list[str] = []
 
 
@@ -185,6 +200,8 @@ class Tree(BaseModel):
 
 class Comparison(BaseModel):
     repos: list[Overview]
+    histories: list[History | None] = []  # same order as repos; empty unless asked for
+    notes: list[str] = []
 
 
 class Profile(BaseModel):
@@ -209,3 +226,101 @@ class Badge(BaseModel):
     value: str
     as_of: date
     svg: str
+
+
+class FoundRepo(BaseModel):
+    id: str
+    downloads_30d: int | None = None
+    likes: int | None = None
+    task: str | None = None
+    license: str | None = None
+    parameters: int | None = None
+    created_at: datetime | None = None
+    gated: bool = False
+
+
+class Found(BaseModel):
+    type: str
+    repos: list[FoundRepo]
+    notes: list[str] = []
+
+
+class Variant(BaseModel):
+    name: str | None = None  # the quantization, such as Q4_K_M
+    files: list[str]
+    size: int  # bytes to download
+    memory_estimate: int | None = None  # bytes; an estimate, never a measurement
+    fits: str | None = None  # "gpu", "split", "ram", "no", or None if we don't know the computer
+    recommended: bool = False
+
+
+class Pick(BaseModel):
+    id: str
+    source: str  # the repo the files are in, which may be a conversion by someone else
+    ram: int | None = None
+    vram: int | None = None
+    context: int | None = None  # tokens of conversation the estimates leave room for, if known
+    variants: list[Variant] = []
+    commands: dict[str, str] = {}
+    notes: list[str] = []
+
+
+class Snapshot(BaseModel):
+    at: datetime
+    downloads_30d: int | None = None
+    downloads_all_time: int | None = None
+    likes: int | None = None
+    commits: int | None = None
+    discussions: int | None = None
+    derived_models: int | None = None
+
+
+class Change(BaseModel):
+    what: str
+    before: int
+    after: int
+
+
+class Watched(BaseModel):
+    id: str
+    type: str
+    now: Snapshot | None = None
+    since: datetime | None = None
+    changes: list[Change] = []
+    new_commits: list[CommitInfo] = []
+    error: str | None = None
+
+
+class WatchReport(BaseModel):
+    repos: list[Watched] = []
+    notes: list[str] = []
+
+
+class RunnableModel(BaseModel):
+    id: str
+    downloads_30d: int | None = None
+    likes: int | None = None
+    gated: bool = False
+    memory_estimate: int | None = None  # bytes
+    at_most: bool = False  # the real figure may be lower
+    context_memory: int | None = None  # the part of the estimate that holds the conversation
+    gpu_memory: int | None = None  # how the estimate divides, when it runs
+    ram_memory: int | None = None
+    tokens_per_second: tuple[float, float] | None = None  # slowest and fastest guess
+    parameters: int | None = None
+    where: str | None = None  # "gpu", "split" or "ram"
+    runs: str  # "yes", "maybe", "no" or "unknown"
+    why: str
+
+
+class Runnable(BaseModel):
+    kind: str
+    ram: int | None = None
+    vram: int | None = None
+    gpu: str | None = None  # its name, if known
+    context: int | None = None  # tokens of conversation the estimates leave room for
+    offload: bool = False
+    more_with_offload: int = 0  # models that would only run with offloading
+    counts: dict[str, int] = {}  # every model checked, by `runs`
+    models: list[RunnableModel]
+    notes: list[str] = []

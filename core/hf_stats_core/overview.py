@@ -109,7 +109,19 @@ def build_overview(client: HubClient, ref: RepoRef,
             setattr(out, name, future.result())
         except HFStatsError as e:
             out.missing[name] = str(e)
+    _check_gguf(out)
     return out
+
+
+def _check_gguf(repo: Overview) -> None:
+    """The Hub reads one GGUF header, sometimes a small helper file's. Spot that and say so."""
+    if repo.files and repo.parameters and repo.parameters.source == "gguf":
+        biggest = max((f.size for f in repo.files.largest if f.path.lower().endswith(".gguf")),
+                      default=0)
+        if biggest > repo.parameters.total * 5:  # even 32-bit weights take only 4 bytes each
+            repo.parameters = None
+            repo.missing["parameters"] = ("The Hub's count doesn't match the file sizes, so it "
+                                          "probably describes a helper file.")
 
 
 def _basics(repo_type: str, raw: dict) -> Overview:

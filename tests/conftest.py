@@ -101,6 +101,7 @@ def stats(make):
 def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr("hf_stats_core.client.time.sleep", lambda s: None)
     monkeypatch.setenv("HF_STATS_CACHE", str(tmp_path / "env-cache"))
+    monkeypatch.setenv("HF_STATS_WATCHLIST", str(tmp_path / "watchlist.json"))
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf-home"))
     monkeypatch.delenv("HF_TOKEN", raising=False)
     monkeypatch.delenv("HF_TOKEN_PATH", raising=False)

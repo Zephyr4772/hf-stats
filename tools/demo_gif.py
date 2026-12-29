@@ -15,9 +15,10 @@ from rich.text import Text
 import hf_stats_cli.main as cli
 
 COMMANDS = [
-    ["Qwen/Qwen2.5-0.5B-Instruct"],
-    ["history", "Qwen/Qwen2.5-0.5B-Instruct"],
-    ["tree", "Qwen/Qwen2.5-0.5B-Instruct", "--top", "2"],
+    ["find", "--task", "text-generation", "--max-params", "10B", "--limit", "10"],
+    ["pick", "Qwen/Qwen2.5-7B-Instruct", "--ram", "16", "--vram", "8"],
+    ["Qwen/Qwen2.5-7B-Instruct"],
+    ["compare", "Qwen/Qwen2.5-7B-Instruct", "openai-community/gpt2", "--days", "90"],
 ]
 COLUMNS, ROWS, SIZE = 112, 34, 14
 BG, FG = (16, 18, 22), (214, 218, 224)
@@ -69,7 +70,7 @@ def main() -> None:
     times: list[int] = []
     for args in COMMANDS:
         output = capture(args)
-        command = "uvx hf-stats " + " ".join(args)
+        command = "hf-stats " + " ".join(args)
         for end in range(0, len(command) + 1, 4):
             frames.append(draw([Text(f"$ {command[:end]}█")], font))
             times.append(60)
